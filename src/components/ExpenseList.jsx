@@ -13,6 +13,14 @@ import { HISTORY_CATEGORY } from "../data/constants";
 import { formatMoney } from "../utils/trip";
 import ExpenseItem from "./ExpenseItem";
 
+const parseDateScore = (dateStr) => {
+  if (typeof dateStr !== "string" || !dateStr.includes("/")) return 0;
+  const [day, month, year] = dateStr.split("/").map(Number);
+  if (!day || !month || !year) return 0;
+  const time = new Date(year, month - 1, day).getTime();
+  return Number.isFinite(time) ? time : 0;
+};
+
 export default function ExpenseList({
   expenses,
   groupedExpenses,
@@ -193,7 +201,9 @@ export default function ExpenseList({
               }}
               className={`space-y-4 pr-2 transition-all ${!isExpanded ? "max-h-96 overflow-y-auto overscroll-none" : ""}`}
             >
-              {Object.keys(groupedExpenses).map((date) => (
+              {Object.keys(groupedExpenses)
+                .sort((a, b) => parseDateScore(b) - parseDateScore(a))
+                .map((date) => (
                 <div
                   key={date}
                   className="overflow-hidden rounded-xl border border-gray-700 bg-gray-900 shadow-sm"
