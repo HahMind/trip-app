@@ -380,9 +380,37 @@ export default function useSettlements(expenses, members) {
       }
     });
 
+    const netPaidMap = new Map(
+      members.map((member) => [member, paidMap.get(member) || 0]),
+    );
+    historyExpenses.forEach((expense) => {
+      const settledAmount = Number(expense.amount);
+      if (!Number.isFinite(settledAmount) || settledAmount <= 0) return;
+
+      const match = String(expense.item_name || "").match(
+        /^(?:\[เคลียร์ยอด\]\s*)?(.+?)\s*->\s*(.+)$/,
+      );
+      const from = match ? match[1].trim() : expense.paid_by;
+      const to = match ? match[2].trim() : null;
+
+      if (from && netPaidMap.has(from)) {
+        netPaidMap.set(
+          from,
+          roundMoney((netPaidMap.get(from) || 0) + settledAmount),
+        );
+      }
+      if (to && netPaidMap.has(to)) {
+        netPaidMap.set(
+          to,
+          roundMoney((netPaidMap.get(to) || 0) - settledAmount),
+        );
+      }
+    });
+
     const memberSummaries = members.map((member) => ({
       member,
       totalPaid: paidMap.get(member) || 0,
+      netPaid: netPaidMap.get(member) || 0,
       toReceive: receiveMap.get(member) || 0,
       toPay: oweMap.get(member) || 0,
     }));

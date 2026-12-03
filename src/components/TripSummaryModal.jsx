@@ -110,7 +110,7 @@ export default function TripSummaryModal({
             ยังไม่มีสมาชิกในทริป
           </p>
         ) : (
-          summaries.map(({ member, totalPaid, toReceive, toPay }) => {
+          summaries.map(({ member, totalPaid, netPaid, toReceive, toPay }) => {
             const hasReceive = toReceive > 0.005;
             const hasPay = toPay > 0.005;
 
@@ -119,14 +119,19 @@ export default function TripSummaryModal({
                 key={member}
                 className="rounded-xl border border-gray-700 bg-gray-800 p-3.5"
               >
-                <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                   <p className="min-w-0 truncate text-base font-bold text-gray-100">
                     {member}
                   </p>
                   <p className="shrink-0 text-xs text-gray-400">
-                    จ่ายทั้งหมด{" "}
+                    สำรองจ่าย{" "}
                     <span className="font-bold tabular-nums text-gray-100">
                       ฿{formatMoney(totalPaid)}
+                    </span>
+                    {" • "}
+                    ยอดสุทธิ{" "}
+                    <span className="font-bold tabular-nums text-lime-400">
+                      ฿{formatMoney(netPaid)}
                     </span>
                   </p>
                 </div>
