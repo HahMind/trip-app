@@ -1,45 +1,67 @@
 import { useCallback, useEffect, useState } from "react";
 import { getOfflineQueue, getStoredMembers } from "../utils/trip";
+import { scopeQueue, tripKey } from "../utils/tripScope";
 import { supabase } from "../services/supabase";
 
-export default function useTripData(onMembersUpdated, onMemberDetailsUpdated) {
-  const [members, setMembers] = useState(getStoredMembers);
+export default function useTripData(
+  tripId,
+  onMembersUpdated,
+  onMemberDetailsUpdated,
+) {
+  const [members, setMembers] = useState(() => getStoredMembers(tripId));
   const [expenses, setExpenses] = useState([]);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
 
   const refreshMembers = useCallback(async () => {
-    if (!navigator.onLine) return;
+    if (!navigator.onLine || !tripId) return;
 
-    const { data } = await supabase
-      .from("trip_members")
-      .select("name, promptpay, bank_id, bank_acc")
-      .order("created_at", { ascending: true });
+    const { data: participants } = await supabase
+      .from("trip_participants")
+      .select("member_name")
+      .eq("trip_id", tripId);
+    if (!participants) return;
 
-    if (data && data.length > 0) {
-      const fetchedMembers = data.map((member) => member.name);
-      const fetchedDetails = data.reduce((details, member) => {
-        details[member.name] = {
-          promptpay: member.promptpay || "",
-          bankId: member.bank_id || "kbank",
-          bankAcc: member.bank_acc || "",
-        };
-        return details;
-      }, {});
-      setMembers(fetchedMembers);
-      localStorage.setItem("tripMembers", JSON.stringify(fetchedMembers));
-      localStorage.setItem("memberDetails", JSON.stringify(fetchedDetails));
-      onMembersUpdated(fetchedMembers);
-      if (onMemberDetailsUpdated) onMemberDetailsUpdated(fetchedDetails);
-    }
-  }, [onMembersUpdated, onMemberDetailsUpdated]);
+    const names = participants.map((row) => row.member_name);
+    const { data } = names.length
+      ? await supabase
+          .from("trip_members")
+          .select("name, promptpay, bank_id, bank_acc, created_at")
+          .in("name", names)
+          .order("created_at", { ascending: true })
+      : { data: [] };
+    if (!data) return;
+
+    const fetchedMembers = data.map((member) => member.name);
+    const fetchedDetails = data.reduce((details, member) => {
+      details[member.name] = {
+        promptpay: member.promptpay || "",
+        bankId: member.bank_id || "kbank",
+        bankAcc: member.bank_acc || "",
+      };
+      return details;
+    }, {});
+    setMembers(fetchedMembers);
+    localStorage.setItem(
+      tripKey("tripMembers", tripId),
+      JSON.stringify(fetchedMembers),
+    );
+    localStorage.setItem("memberDetails", JSON.stringify(fetchedDetails));
+    onMembersUpdated(fetchedMembers);
+    if (onMemberDetailsUpdated) onMemberDetailsUpdated(fetchedDetails);
+  }, [tripId, onMembersUpdated, onMemberDetailsUpdated]);
 
   const refreshExpenses = useCallback(async () => {
+    if (!tripId) {
+      setExpenses([]);
+      return;
+    }
+    const cacheKey = tripKey("tripExpensesCache", tripId);
     if (!navigator.onLine) {
-      const cachedData = localStorage.getItem("tripExpensesCache");
+      const cachedData = localStorage.getItem(cacheKey);
       const cachedExpenses = cachedData ? JSON.parse(cachedData) : [];
-      const queuedExpenses = getOfflineQueue();
+      const queuedExpenses = scopeQueue(getOfflineQueue(), tripId);
       const mergedById = new Map();
       [...cachedExpenses, ...queuedExpenses].forEach((expense) => {
         mergedById.set(expense.id, expense);
@@ -48,7 +70,7 @@ export default function useTripData(onMembersUpdated, onMemberDetailsUpdated) {
         (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
       );
       setExpenses(mergedExpenses);
-      localStorage.setItem("tripExpensesCache", JSON.stringify(mergedExpenses));
+      localStorage.setItem(cacheKey, JSON.stringify(mergedExpenses));
       return;
     }
 
@@ -57,12 +79,13 @@ export default function useTripData(onMembersUpdated, onMemberDetailsUpdated) {
       const { data, error } = await supabase
         .from("trip_expenses")
         .select("*")
+        .eq("trip_id", tripId)
         .order("created_at", { ascending: false });
 
       if (error) throw error;
 
       if (data) {
-        const pendingQueue = getOfflineQueue();
+        const pendingQueue = scopeQueue(getOfflineQueue(), tripId);
         const mergedById = new Map();
         [...data, ...pendingQueue].forEach((expense) => {
           mergedById.set(expense.id, expense);
@@ -72,21 +95,21 @@ export default function useTripData(onMembersUpdated, onMemberDetailsUpdated) {
             new Date(b.created_at || 0) - new Date(a.created_at || 0),
         );
         setExpenses(mergedExpenses);
-        localStorage.setItem(
-          "tripExpensesCache",
-          JSON.stringify(mergedExpenses),
-        );
+        localStorage.setItem(cacheKey, JSON.stringify(mergedExpenses));
       }
     } catch {
-      const cachedData = localStorage.getItem("tripExpensesCache");
+      const cachedData = localStorage.getItem(cacheKey);
       if (cachedData) setExpenses(JSON.parse(cachedData));
     } finally {
       setTimeout(() => setIsSyncing(false), 500);
     }
-  }, []);
+  }, [tripId]);
 
   useEffect(() => {
     setIsOffline(!navigator.onLine);
+    setLoading(true);
+    setExpenses([]);
+    setMembers(getStoredMembers(tripId));
 
     const handleOnline = () => {
       setIsOffline(false);
@@ -118,6 +141,11 @@ export default function useTripData(onMembersUpdated, onMemberDetailsUpdated) {
         { event: "*", schema: "public", table: "trip_members" },
         refreshMembers,
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "trip_participants" },
+        refreshMembers,
+      )
       .subscribe();
 
     return () => {
@@ -126,7 +154,7 @@ export default function useTripData(onMembersUpdated, onMemberDetailsUpdated) {
       supabase.removeChannel(expenseSub);
       supabase.removeChannel(memberSub);
     };
-  }, [refreshExpenses, refreshMembers]);
+  }, [tripId, refreshExpenses, refreshMembers]);
 
   return {
     members,

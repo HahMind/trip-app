@@ -2,6 +2,7 @@ import { Check, ChevronRight, RefreshCw, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatMoney } from "../utils/trip";
 import { dynaura } from "dynaura";
+import TripSwitcher from "./TripSwitcher";
 
 export default function TripHeader({
   totalExpense,
@@ -11,6 +12,10 @@ export default function TripHeader({
   onOpenMemberModal,
   onOpenTripSummary,
   isOffline,
+  trips,
+  currentTripId,
+  onSelectTrip,
+  onAddTrip,
 }) {
   const [syncStatus, setSyncStatus] = useState("idle");
   const [displayTotal, setDisplayTotal] = useState(0);
@@ -79,6 +84,12 @@ export default function TripHeader({
 
   return (
     <header className="sticky top-0 z-30 bg-gray-900 px-4 pb-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] text-gray-100 shadow-md">
+      <TripSwitcher
+        trips={trips}
+        currentTripId={currentTripId}
+        onSelect={onSelectTrip}
+        onAddTrip={onAddTrip}
+      />
       <div className="relative mx-auto max-w-md text-center">
         <button
           onClick={onOpenMemberModal}

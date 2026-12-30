@@ -15,14 +15,15 @@ export const parseForUI = (thDate) => {
   return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
 };
 
-export const getStoredMembers = () => {
+export const getStoredMembers = (tripId) => {
   try {
-    const saved = JSON.parse(localStorage.getItem("tripMembers") || "null");
+    const key = tripId ? `tripMembers:${tripId}` : "tripMembers";
+    const saved = JSON.parse(localStorage.getItem(key) || "null");
     if (Array.isArray(saved) && saved.length > 0) return saved;
   } catch {
     // Ignore malformed local data and use the defaults.
   }
-  return DEFAULT_MEMBERS;
+  return tripId ? [] : DEFAULT_MEMBERS;
 };
 
 export const getStoredMemberDetails = () => {

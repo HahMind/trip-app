@@ -26,10 +26,13 @@ import ThemeMenu from "./components/ThemeMenu";
 import SettlementSection from "./components/SettlementSection";
 import usePinchGuard from "./hooks/usePinchGuard";
 import useTripData from "./hooks/useTripData";
+import useTrips from "./hooks/useTrips";
+import NewTripModal from "./components/NewTripModal";
+import { tripKey } from "./utils/tripScope";
 import useSettlements from "./hooks/useSettlements";
 import { supabase } from "./services/supabase";
 
-const version_number = "3.5.8";
+const version_number = "3.6.0";
 const TEMP_SPLIT_STORAGE_KEY = "tempSplitBetween";
 const SPLIT_MEMORY_TTL_MS = 5 * 60 * 1000; // จำค่าชั่วคราว 5 นาทีสำหรับคนจ่ายคนเดิม
 
@@ -84,18 +87,40 @@ const clearTempSplit = () => {
 };
 
 export default function App() {
+  const {
+    trips,
+    currentTripId,
+    selectTrip,
+    createTrip,
+    loadingTrips,
+  } = useTrips();
+  const [showNewTrip, setShowNewTrip] = useState(false);
+  const [allMembers, setAllMembers] = useState([]);
+
+  const refreshAllMembers = useCallback(async () => {
+    if (!navigator.onLine) return;
+    const { data } = await supabase
+      .from("trip_members")
+      .select("name")
+      .order("created_at", { ascending: true });
+    if (data) setAllMembers(data.map((row) => row.name));
+  }, []);
+
+  useEffect(() => {
+    refreshAllMembers();
+  }, [refreshAllMembers]);
   const [memberDetails, setMemberDetails] = useState(getStoredMemberDetails);
 
   const [paidBy, setPaidBy] = useState(() => {
     const saved = localStorage.getItem("defaultPaidBy");
-    const storedMembers = getStoredMembers();
+    const storedMembers = getStoredMembers(currentTripId);
     return saved && storedMembers.includes(saved)
       ? saved
       : storedMembers[0] || "";
   });
 
   const [draftSplitBetween, setDraftSplitBetween] = useState(() => {
-    const storedMembers = getStoredMembers();
+    const storedMembers = getStoredMembers(currentTripId);
     const saved = localStorage.getItem("defaultPaidBy");
     const initialPayer =
       saved && storedMembers.includes(saved) ? saved : storedMembers[0] || "";
@@ -104,7 +129,7 @@ export default function App() {
   });
 
   const [splitExpiresAt, setSplitExpiresAt] = useState(() => {
-    const storedMembers = getStoredMembers();
+    const storedMembers = getStoredMembers(currentTripId);
     const saved = localStorage.getItem("defaultPaidBy");
     const initialPayer =
       saved && storedMembers.includes(saved) ? saved : storedMembers[0] || "";
@@ -157,7 +182,11 @@ export default function App() {
     isSyncing,
     refreshMembers,
     refreshExpenses,
-  } = useTripData(updatePaidByFromMembers, updateMemberDetailsFromSupabase);
+  } = useTripData(
+    currentTripId,
+    updatePaidByFromMembers,
+    updateMemberDetailsFromSupabase,
+  );
 
   const [isListExpanded, setIsListExpanded] = useState(false);
   const [collapsedDates, setCollapsedDates] = useState({});
@@ -215,7 +244,8 @@ export default function App() {
   };
 
   const syncOfflineQueue = useCallback(async () => {
-    if (!navigator.onLine || syncOfflineQueueLock.current) return;
+    if (!navigator.onLine || !currentTripId || syncOfflineQueueLock.current)
+      return;
     const queue = getOfflineQueue();
     if (queue.length === 0) return;
 
@@ -224,7 +254,7 @@ export default function App() {
       (a, b) => new Date(a.created_at) - new Date(b.created_at),
     );
     const cleanPayloads = sortedQueue.map((item) => {
-      const payload = { ...item };
+      const payload = { ...item, trip_id: item.trip_id || currentTripId };
       delete payload.id;
       delete payload.isPendingSync;
       return payload;
@@ -252,7 +282,7 @@ export default function App() {
     } finally {
       syncOfflineQueueLock.current = false;
     }
-  }, [refreshExpenses]);
+  }, [refreshExpenses, currentTripId]);
 
   useEffect(() => {
     const handleOnline = () => syncOfflineQueue();
@@ -278,6 +308,40 @@ export default function App() {
     }
   }, [expenses, editId, didEditOdometerStart]);
 
+  const handleCreateTrip = async (name, selectedNames, newNames) => {
+    if (isOffline) {
+      dynaura.warning({
+        title: "ออฟไลน์",
+        description: "ไม่สามารถเพิ่มทริปขณะออฟไลน์ได้",
+        duration: 4000,
+      });
+      return;
+    }
+    try {
+      const freshNames = newNames.filter((n) => !allMembers.includes(n));
+      if (freshNames.length > 0) {
+        const { error } = await supabase
+          .from("trip_members")
+          .insert(freshNames.map((n) => ({ name: n })));
+        if (error) throw error;
+        await refreshAllMembers();
+      }
+      await createTrip(name, [...new Set([...selectedNames, ...newNames])]);
+      setShowNewTrip(false);
+      dynaura.success({
+        title: "สร้างทริปแล้ว",
+        description: name,
+        duration: 3000,
+      });
+    } catch (error) {
+      dynaura.error({
+        title: "สร้างทริปไม่สำเร็จ",
+        description: error.message,
+        duration: 5000,
+      });
+    }
+  };
+
   const handleAddMember = async (name, details) => {
     if (pendingMemberAction) return;
     if (isOffline)
@@ -296,15 +360,22 @@ export default function App() {
         progress: 0.15,
       });
       try {
-        const { error } = await supabase.from("trip_members").insert([
-          {
-            name,
-            promptpay: details?.promptpay || null,
-            bank_id: details?.bankId || null,
-            bank_acc: details?.bankAcc || null,
-          },
-        ]);
-        if (error) throw error;
+        if (!allMembers.includes(name)) {
+          const { error } = await supabase.from("trip_members").insert([
+            {
+              name,
+              promptpay: details?.promptpay || null,
+              bank_id: details?.bankId || null,
+              bank_acc: details?.bankAcc || null,
+            },
+          ]);
+          if (error) throw error;
+          await refreshAllMembers();
+        }
+        const { error: participantError } = await supabase
+          .from("trip_participants")
+          .insert([{ trip_id: currentTripId, member_name: name }]);
+        if (participantError) throw participantError;
         dynaura.update(notificationId, { progress: 0.72 });
 
         setPaidBy(name);
@@ -411,9 +482,10 @@ export default function App() {
     });
     try {
       const { error } = await supabase
-        .from("trip_members")
+        .from("trip_participants")
         .delete()
-        .eq("name", name);
+        .eq("trip_id", currentTripId)
+        .eq("member_name", name);
       if (error) throw error;
       dynaura.update(notificationId, { progress: 0.72 });
       await refreshMembers();
@@ -470,6 +542,7 @@ export default function App() {
         : [currentPayer];
 
     const payload = {
+      trip_id: currentTripId,
       expense_date: formatForDB(date),
       item_name: item.trim() || category,
       amount: numericAmount,
@@ -498,7 +571,9 @@ export default function App() {
         const queue = getOfflineQueue();
         saveOfflineQueue([...queue, offlineExpense]);
 
-        const cachedData = localStorage.getItem("tripExpensesCache");
+        const cachedData = localStorage.getItem(
+          tripKey("tripExpensesCache", currentTripId),
+        );
         const cachedExpenses = cachedData ? JSON.parse(cachedData) : [];
         const baseExpenses = cachedExpenses.filter(
           (expense) => !expense.isPendingSync,
@@ -508,7 +583,7 @@ export default function App() {
         );
         setExpenses(mergedExpenses);
         localStorage.setItem(
-          "tripExpensesCache",
+          tripKey("tripExpensesCache", currentTripId),
           JSON.stringify(mergedExpenses),
         );
 
@@ -792,6 +867,7 @@ export default function App() {
     const today = new Date();
     const formattedDate = `${String(today.getDate()).padStart(2, "0")}/${String(today.getMonth() + 1).padStart(2, "0")}/${today.getFullYear()}`;
     const newHistory = {
+      trip_id: currentTripId,
       expense_date: formattedDate,
       item_name: `[เคลียร์ยอด] ${from} -> ${to}`,
       amount: settleAmount,
@@ -906,7 +982,17 @@ export default function App() {
         isOffline={isOffline}
         onOpenMemberModal={() => setShowMemberModal(true)}
         onOpenTripSummary={() => setShowTripSummary(true)}
+        trips={trips}
+        currentTripId={currentTripId}
+        onSelectTrip={selectTrip}
+        onAddTrip={() => setShowNewTrip(true)}
       />
+
+      {!currentTripId && !loadingTrips && (
+        <p className="p-6 text-center text-sm text-gray-400">
+          ยังไม่มีทริป กด "เพิ่มทริป" ที่ด้านบนเพื่อเริ่มต้น
+        </p>
+      )}
 
       <main className="mx-auto grid max-w-6xl grid-cols-1 items-start gap-6 p-4 lg:grid-cols-3">
         <ExpenseForm
@@ -1011,6 +1097,15 @@ export default function App() {
       </main>
 
       <ThemeMenu />
+
+      {showNewTrip && (
+        <NewTripModal
+          allMembers={allMembers}
+          defaultName={`ทริป ${trips.length + 1}`}
+          onCreate={handleCreateTrip}
+          onClose={() => setShowNewTrip(false)}
+        />
+      )}
 
       {showMemberModal && (
         <MemberModal
