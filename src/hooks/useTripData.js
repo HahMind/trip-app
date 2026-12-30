@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getOfflineQueue, getStoredMembers } from "../utils/trip";
 import { scopeQueue, tripKey } from "../utils/tripScope";
 import { supabase } from "../services/supabase";
@@ -13,6 +13,9 @@ export default function useTripData(
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
+  // ใช้ทิ้งคำตอบเก่าที่มาช้าหลังสลับทริปไปแล้ว
+  const activeTripRef = useRef(tripId);
+  activeTripRef.current = tripId;
 
   const refreshMembers = useCallback(async () => {
     if (!navigator.onLine || !tripId) return;
@@ -21,7 +24,7 @@ export default function useTripData(
       .from("trip_participants")
       .select("member_name")
       .eq("trip_id", tripId);
-    if (!participants) return;
+    if (!participants || activeTripRef.current !== tripId) return;
 
     const names = participants.map((row) => row.member_name);
     const { data } = names.length
@@ -31,7 +34,7 @@ export default function useTripData(
           .in("name", names)
           .order("created_at", { ascending: true })
       : { data: [] };
-    if (!data) return;
+    if (!data || activeTripRef.current !== tripId) return;
 
     const fetchedMembers = data.map((member) => member.name);
     const fetchedDetails = data.reduce((details, member) => {
@@ -47,7 +50,16 @@ export default function useTripData(
       tripKey("tripMembers", tripId),
       JSON.stringify(fetchedMembers),
     );
-    localStorage.setItem("memberDetails", JSON.stringify(fetchedDetails));
+    let storedDetails = {};
+    try {
+      storedDetails = JSON.parse(localStorage.getItem("memberDetails") || "{}");
+    } catch {
+      storedDetails = {};
+    }
+    localStorage.setItem(
+      "memberDetails",
+      JSON.stringify({ ...storedDetails, ...fetchedDetails }),
+    );
     onMembersUpdated(fetchedMembers);
     if (onMemberDetailsUpdated) onMemberDetailsUpdated(fetchedDetails);
   }, [tripId, onMembersUpdated, onMemberDetailsUpdated]);
@@ -83,6 +95,7 @@ export default function useTripData(
         .order("created_at", { ascending: false });
 
       if (error) throw error;
+      if (activeTripRef.current !== tripId) return;
 
       if (data) {
         const pendingQueue = scopeQueue(getOfflineQueue(), tripId);
@@ -99,7 +112,8 @@ export default function useTripData(
       }
     } catch {
       const cachedData = localStorage.getItem(cacheKey);
-      if (cachedData) setExpenses(JSON.parse(cachedData));
+      if (cachedData && activeTripRef.current === tripId)
+        setExpenses(JSON.parse(cachedData));
     } finally {
       setTimeout(() => setIsSyncing(false), 500);
     }
