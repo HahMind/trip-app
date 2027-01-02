@@ -29,7 +29,7 @@ import useTripData from "./hooks/useTripData";
 import useTrips from "./hooks/useTrips";
 import NewTripModal from "./components/NewTripModal";
 import { tripKey } from "./utils/tripScope";
-import useSettlements from "./hooks/useSettlements";
+import useSettlements, { parseTransferNames } from "./hooks/useSettlements";
 import { supabase } from "./services/supabase";
 
 const version_number = "3.6.0";
@@ -456,6 +456,26 @@ export default function App() {
       return dynaura.error({
         title: "ลบไม่ได้",
         description: `${name} มียอดค้างชำระอยู่`,
+        duration: 4000,
+      });
+
+    const hasHistoryRecord = expenses.some((expense) => {
+      if (expense.paid_by === name) return true;
+      if (
+        Array.isArray(expense.split_between) &&
+        expense.split_between.includes(name)
+      )
+        return true;
+      if (expense.category === HISTORY_CATEGORY) {
+        const parsed = parseTransferNames(expense.item_name);
+        return Boolean(parsed && (parsed.from === name || parsed.to === name));
+      }
+      return false;
+    });
+    if (hasHistoryRecord)
+      return dynaura.error({
+        title: "ลบไม่ได้",
+        description: `${name} มีรายการค่าใช้จ่ายหรือการโอนในทริปนี้แล้ว`,
         duration: 4000,
       });
 

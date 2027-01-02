@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { isTransferBetween } from "../hooks/useSettlements";
 import { formatMoney } from "../utils/trip";
 import ModalShell from "./ModalShell";
 
@@ -89,7 +90,7 @@ export default function SettlementDetailsModal({ transfer, onClose }) {
         time: parseEventTime(item),
       })),
       ...settledHistory.map((item) => {
-        const isFromToTo = item.item_name.includes(`${from} -> ${to}`);
+        const isFromToTo = isTransferBetween(item.item_name, from, to);
         const settledAmt = roundMoney(item.amount || 0);
         return {
           key: `settle-${item.id}`,

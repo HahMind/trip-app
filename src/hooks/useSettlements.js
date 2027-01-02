@@ -44,6 +44,20 @@ const compareNewestFirst = (a, b) => {
   return timeB.timeScore - timeA.timeScore;
 };
 
+// อ่านชื่อผู้โอน/ผู้รับจากชื่อรายการประวัติ เพื่อเทียบชื่อแบบตรงตัว
+// (ห้ามใช้ includes เพราะ "พี่หมิว -> มาย" จะไปตรงกับ "หมิว -> มาย")
+export const parseTransferNames = (itemName) => {
+  const match = String(itemName || "").match(
+    /^(?:\[เคลียร์ยอด\]\s*)?(.+?)\s*->\s*(.+)$/,
+  );
+  return match ? { from: match[1].trim(), to: match[2].trim() } : null;
+};
+
+export const isTransferBetween = (itemName, from, to) => {
+  const parsed = parseTransferNames(itemName);
+  return Boolean(parsed && parsed.from === from && parsed.to === to);
+};
+
 const getValidSplitters = (expense, members) => {
   const configuredSplit = Array.isArray(expense.split_between)
     ? expense.split_between
@@ -109,7 +123,7 @@ const filterUnsettledPairItems = (
       createdAt: parseCreatedTimestamp(item),
     })),
     ...pairHistory.map((item) => {
-      const isBToA = item.item_name.includes(`${personB} -> ${personA}`);
+      const isBToA = isTransferBetween(item.item_name, personB, personA);
       const amount = roundMoney(item.amount || 0);
       return {
         kind: "settlement",
@@ -220,8 +234,8 @@ export default function useSettlements(expenses, members) {
 
         const pairHistory = historyExpenses.filter(
           (item) =>
-            item.item_name.includes(`${personA} -> ${personB}`) ||
-            item.item_name.includes(`${personB} -> ${personA}`),
+            isTransferBetween(item.item_name, personA, personB) ||
+            isTransferBetween(item.item_name, personB, personA),
         );
 
         const { unsettledAForB, unsettledBForA } = filterUnsettledPairItems(
@@ -249,13 +263,17 @@ export default function useSettlements(expenses, members) {
 
         const settledByBToA = roundMoney(
           pairHistory
-            .filter((item) => item.item_name.includes(`${personB} -> ${personA}`))
+            .filter((item) =>
+              isTransferBetween(item.item_name, personB, personA),
+            )
             .reduce((sum, item) => sum + Number(item.amount || 0), 0),
         );
 
         const settledByAToB = roundMoney(
           pairHistory
-            .filter((item) => item.item_name.includes(`${personA} -> ${personB}`))
+            .filter((item) =>
+              isTransferBetween(item.item_name, personA, personB),
+            )
             .reduce((sum, item) => sum + Number(item.amount || 0), 0),
         );
 
@@ -363,6 +381,19 @@ export default function useSettlements(expenses, members) {
       );
     });
 
+    // ค่าใช้จ่ายของตัวเอง = ส่วนของแต่ละคนจากทุกรายการปกติ (ไม่รวมการโอน)
+    const ownShareMap = new Map(members.map((member) => [member, 0]));
+    regularExpenses.forEach((expense) => {
+      const amountValue = Number(expense.amount);
+      if (!Number.isFinite(amountValue) || amountValue <= 0) return;
+      const splitters = getValidSplitters(expense, members);
+      if (splitters.length === 0) return;
+      const share = amountValue / splitters.length;
+      splitters.forEach((member) => {
+        ownShareMap.set(member, (ownShareMap.get(member) || 0) + share);
+      });
+    });
+
     const receiveMap = new Map(members.map((member) => [member, 0]));
     const oweMap = new Map(members.map((member) => [member, 0]));
     transfers.forEach((transfer) => {
@@ -411,6 +442,7 @@ export default function useSettlements(expenses, members) {
       member,
       totalPaid: paidMap.get(member) || 0,
       netPaid: netPaidMap.get(member) || 0,
+      ownShare: roundMoney(ownShareMap.get(member) || 0),
       toReceive: receiveMap.get(member) || 0,
       toPay: oweMap.get(member) || 0,
     }));
